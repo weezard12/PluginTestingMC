@@ -75,27 +75,27 @@ class PluginTesterApp(tk.Tk):
 
     def _build_config_tab(self) -> None:
         # Create canvas with scrollbar for scrollable content
-        canvas = tk.Canvas(self.tab_config, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(self.tab_config, orient="vertical", command=canvas.yview)
-        scrollable_frame = ttk.Frame(canvas)
+        self.config_canvas = tk.Canvas(self.tab_config, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(self.tab_config, orient="vertical", command=self.config_canvas.yview)
+        self.config_scrollable_frame = ttk.Frame(self.config_canvas)
 
-        scrollable_frame.bind(
+        self.config_scrollable_frame.bind(
             "<Configure>",
-            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+            lambda e: self.config_canvas.configure(scrollregion=self.config_canvas.bbox("all"))
         )
 
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
+        self.config_canvas.create_window((0, 0), window=self.config_scrollable_frame, anchor="nw")
+        self.config_canvas.configure(yscrollcommand=scrollbar.set)
 
-        canvas.pack(side="left", fill="both", expand=True)
+        self.config_canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
         # Enable mouse wheel scrolling
         def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+            self.config_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self.config_canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
-        frame = scrollable_frame
+        frame = self.config_scrollable_frame
         frame.columnconfigure(0, weight=1)
 
         # Variables
@@ -1088,6 +1088,13 @@ class PluginTesterApp(tk.Tk):
             bordercolor=colors["border"],
             arrowcolor=colors["fg"],
         )
+
+        if hasattr(self, "config_canvas"):
+            self.config_canvas.configure(
+                bg=colors["bg"],
+                highlightbackground=colors["bg"],
+                highlightcolor=colors["border_focus"],
+            )
 
         for widget in (
             self.server_listbox,

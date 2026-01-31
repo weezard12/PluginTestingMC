@@ -363,7 +363,8 @@ def _parse_java_major(text: str) -> Optional[int]:
     if not text:
         return None
     cleaned = text.strip().lower()
-    match = re.search(r"1\.(\d+)", cleaned)
+    # Handle legacy "1.x" versions without matching inside 11/21/etc.
+    match = re.search(r"(?<!\d)1\.(\d+)", cleaned)
     if match:
         return int(match.group(1))
     match = re.search(r"(\d+)", cleaned)

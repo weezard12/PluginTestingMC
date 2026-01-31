@@ -8,16 +8,21 @@
   "xmx": "1G",
   "bootWaitSeconds": 30,
   "shutdownWaitSeconds": 10,
-  "maxParallel": 2,
+  "maxParallel": "all",
   "onlyVersions": [],
   "autoTerminateExisting": true,
   "acceptEula": true,
   "clearPlugins": true,
   "copyPluginJar": true,
   "javaHomes": {
-    "8": "C:\\Users\\User1\\.jdks\\corretto-1.8.0_322",
-    "17": "C:\\Users\\User1\\.jdks\\jbr-17.0.9"
+    "8": "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\jdks\\jdk8",
+    "16": "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\jdks\\jdk16",
+    "17": "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\jdks\\jdk17",
+    "21": "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\jdks\\jdk21"
   },
-  "jdkScanPaths": [],
+  "jdkScanPaths": [
+    "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\jdks",
+    "G:/Code/Minecraft/Plugins/custom-items-gradle/jdks"
+  ],
   "logsRoot": "logs"
 }

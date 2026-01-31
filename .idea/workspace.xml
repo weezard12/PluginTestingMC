@@ -4,8 +4,9 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="91558cec-6919-45d6-9a85-884ace79f42d" name="Changes" comment="base structure">
-      <change beforePath="$PROJECT_DIR$/plugin_tester/config.py" beforeDir="false" afterPath="$PROJECT_DIR$/plugin_tester/config.py" afterDir="false" />
+    <list default="true" id="91558cec-6919-45d6-9a85-884ace79f42d" name="Changes" comment="better ui">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/config.json" beforeDir="false" afterPath="$PROJECT_DIR$/config.json" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/plugin_tester/ui.py" beforeDir="false" afterPath="$PROJECT_DIR$/plugin_tester/ui.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/plugin_tester/utils.py" beforeDir="false" afterPath="$PROJECT_DIR$/plugin_tester/utils.py" afterDir="false" />
     </list>
@@ -60,11 +61,20 @@
       <option name="project" value="LOCAL‎" />
       <updated>1769884405455</updated>
     </task>
-    <option name="localTasksCounter" value="2" />
+    <task id="LOCAL‎-00002" summary="better ui">
+      <option name="closed" value="true" />
+      <created>1769885579259</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL‎-00002" />
+      <option name="project" value="LOCAL‎" />
+      <updated>1769885579259</updated>
+    </task>
+    <option name="localTasksCounter" value="3" />
     <servers />
   </component>
   <component name="VcsManagerConfiguration">
     <MESSAGE value="base structure" />
-    <option name="LAST_COMMIT_MESSAGE" value="base structure" />
+    <MESSAGE value="better ui" />
+    <option name="LAST_COMMIT_MESSAGE" value="better ui" />
   </component>
 </project>
