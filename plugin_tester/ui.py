@@ -8,7 +8,13 @@ from tkinter import filedialog, messagebox, ttk
 
 from .config import AppConfig, load_config, save_config
 from .engine import TestEngine
-from .utils import detect_java_homes, detect_java_homes_from_folder, parse_version_key
+from .utils import (
+    DEFAULT_SERVER_PORT,
+    detect_java_homes,
+    detect_java_homes_from_folder,
+    parse_version_key,
+    set_server_port,
+)
 
 
 class PluginTesterApp(tk.Tk):
@@ -181,6 +187,15 @@ class PluginTesterApp(tk.Tk):
         ttk.Checkbutton(options_inner, text="Clear plugins folder", variable=self.clear_plugins_var).pack(side="left", padx=12, pady=4)
         ttk.Checkbutton(options_inner, text="Copy plugin JAR", variable=self.copy_plugin_var).pack(side="left", padx=12, pady=4)
 
+        options_actions = ttk.Frame(options_frame)
+        options_actions.pack(fill="x", pady=(6, 0))
+        ttk.Button(
+            options_actions,
+            text="Reset Server Ports",
+            command=self._reset_server_ports,
+            style="Danger.TButton",
+        ).pack(side="left", padx=12, pady=4)
+
         # ===== JAVA HOMES SECTION =====
         java_frame = ttk.LabelFrame(frame, text="☕ Java Homes", style="Card.TLabelframe", padding=12)
         java_frame.grid(row=row, column=0, sticky="ew", padx=12, pady=6)
@@ -317,12 +332,14 @@ class PluginTesterApp(tk.Tk):
         ttk.Label(self.stats_frame, textvariable=self.warn_count_var, style="Warning.TLabel").pack(side="left")
 
         # Results tree
-        columns = ("status", "details", "exit", "duration")
+        columns = ("server", "status", "details", "exit", "duration")
         self.results_tree = ttk.Treeview(frame, columns=columns, show="headings", height=12)
+        self.results_tree.heading("server", text="Server")
         self.results_tree.heading("status", text="Status")
         self.results_tree.heading("details", text="Details")
         self.results_tree.heading("exit", text="Exit")
         self.results_tree.heading("duration", text="Duration (s)")
+        self.results_tree.column("server", width=160)
         self.results_tree.column("status", width=100)
         self.results_tree.column("details", width=500)
         self.results_tree.column("exit", width=80)
@@ -490,6 +507,47 @@ class PluginTesterApp(tk.Tk):
         for var in self.java_home_vars.values():
             var.set("")
         self._set_status("Cleared all Java home paths")
+
+    def _reset_server_ports(self) -> None:
+        if self._running:
+            messagebox.showwarning("Reset Ports", "Stop running tests before resetting ports.")
+            return
+        servers_root = self.servers_root_var.get().strip()
+        if not servers_root:
+            messagebox.showerror("Reset Ports", "Servers root is required.")
+            return
+        confirm = messagebox.askyesno(
+            "Reset Ports",
+            f"Reset server port to {DEFAULT_SERVER_PORT} for all servers?",
+        )
+        if not confirm:
+            return
+
+        self._set_status("Resetting server ports...")
+        try:
+            config = self._collect_config_from_ui()
+            temp_engine = TestEngine(config, self.project_root, self.event_queue)
+            entries = temp_engine.discover_servers(only_versions=[])
+        except Exception as exc:
+            messagebox.showerror("Reset Ports", str(exc))
+            self._set_status("Error resetting ports")
+            return
+
+        updated = 0
+        failed = 0
+        for entry in entries:
+            try:
+                set_server_port(entry.path, DEFAULT_SERVER_PORT)
+                updated += 1
+            except Exception:
+                failed += 1
+
+        self._set_status(f"Reset ports for {updated} server(s)")
+        message = f"Reset port to {DEFAULT_SERVER_PORT} for {updated} server(s)."
+        if failed:
+            message += f" Failed: {failed}."
+        messagebox.showinfo("Reset Ports", message)
+        self._refresh_servers()
 
     def _open_config_file(self) -> None:
         if os.name == "nt":
@@ -678,7 +736,12 @@ class PluginTesterApp(tk.Tk):
         for row in self.results_tree.get_children():
             self.results_tree.delete(row)
         for entry in entries:
-            self.results_tree.insert("", tk.END, iid=entry.version, values=("⏳ QUEUED", "", "", ""))
+            self.results_tree.insert(
+                "",
+                tk.END,
+                iid=entry.version,
+                values=(entry.version, "⏳ QUEUED", "", "", ""),
+            )
 
         self.log_listbox.delete(0, tk.END)
         for entry in entries:
@@ -735,7 +798,7 @@ class PluginTesterApp(tk.Tk):
                 current = list(self.results_tree.item(version, "values"))
                 if current:
                     status_icon = {"QUEUED": "⏳", "RUNNING": "🔄", "DONE": "✓"}.get(status, "")
-                    current[0] = f"{status_icon} {status}"
+                    current[1] = f"{status_icon} {status}"
                     self.results_tree.item(version, values=current)
         elif event_type == "log":
             version = event.get("version")
@@ -772,7 +835,10 @@ class PluginTesterApp(tk.Tk):
             status_display = f"{status_icons.get(status, '')} {status}"
             
             if self.results_tree.exists(version):
-                self.results_tree.item(version, values=(status_display, details, exit_code, f"{duration:.1f}"))
+                self.results_tree.item(
+                    version,
+                    values=(version, status_display, details, exit_code, f"{duration:.1f}"),
+                )
             
             log_file = result.get("log_file")
             if log_file:

@@ -8,6 +8,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+DEFAULT_SERVER_PORT = 25565
+DEFAULT_RCON_PORT = 25575
+
 
 def resolve_path(path_text: str, base_path: Path) -> Path:
     candidate = Path(path_text)
@@ -95,9 +98,54 @@ def resolve_java_home(jdk_major: int, project_root: Path, java_homes: Dict[str, 
 
 
 def get_server_port(server_dir: Path) -> int:
+    props = _read_server_properties(server_dir)
+    return _parse_port(props.get("server-port"), DEFAULT_SERVER_PORT)
+
+
+def get_server_ports(server_dir: Path) -> Set[int]:
+    props = _read_server_properties(server_dir)
+    server_port = _parse_port(props.get("server-port"), DEFAULT_SERVER_PORT)
+    ports: Set[int] = {server_port}
+
+    if _parse_bool(props.get("enable-query")):
+        query_port = _parse_port(props.get("query.port"), server_port)
+        ports.add(query_port)
+
+    if _parse_bool(props.get("enable-rcon")):
+        rcon_port = _parse_port(props.get("rcon.port"), DEFAULT_RCON_PORT)
+        ports.add(rcon_port)
+
+    return ports
+
+
+def set_server_port(server_dir: Path, port: int) -> None:
     props_path = server_dir / "server.properties"
+    lines: List[str] = []
+    if props_path.exists():
+        lines = props_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+
+    updated = False
+    new_lines: List[str] = []
+    for line in lines:
+        if re.match(r"\s*server-port\s*[:=]\s*\d+\s*$", line):
+            new_lines.append(f"server-port={port}")
+            updated = True
+        else:
+            new_lines.append(line)
+
+    if not updated:
+        if new_lines and new_lines[-1].strip():
+            new_lines.append("")
+        new_lines.append(f"server-port={port}")
+
+    props_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+
+def _read_server_properties(server_dir: Path) -> Dict[str, str]:
+    props_path = server_dir / "server.properties"
+    props: Dict[str, str] = {}
     if not props_path.exists():
-        return 25565
+        return props
     try:
         for line in props_path.read_text(encoding="utf-8", errors="ignore").splitlines():
             raw = line.strip()
@@ -109,11 +157,31 @@ def get_server_port(server_dir: Path) -> int:
                 key, value = raw.split(":", 1)
             else:
                 continue
-            if key.strip() == "server-port":
-                return int(value.strip())
+            props[key.strip()] = value.strip()
     except Exception:
-        return 25565
-    return 25565
+        return props
+    return props
+
+
+def _parse_bool(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    return value.strip().lower() in {"true", "yes", "1", "on"}
+
+
+def _parse_port(value: Optional[str], default: int) -> int:
+    if not value:
+        return default
+    try:
+        return int(value.strip())
+    except Exception:
+        match = re.search(r"(\d+)", value)
+        if match:
+            try:
+                return int(match.group(1))
+            except Exception:
+                return default
+    return default
 
 
 def find_listening_pids_for_ports(ports: Set[int]) -> Dict[int, Set[int]]:

@@ -11,12 +11,15 @@ from typing import Dict, List, Optional
 
 from .config import AppConfig
 from .utils import (
+    DEFAULT_SERVER_PORT,
+    get_server_ports,
     get_jdk_major_for_version,
     get_server_port,
     parse_version_key,
     resolve_java_home,
     resolve_path,
     resolve_max_parallel,
+    set_server_port,
     terminate_existing_servers,
     timestamp_slug,
 )
@@ -117,8 +120,14 @@ class TestEngine:
         for entry in entries:
             self.event_queue.put({"type": "status", "version": entry.version, "status": "QUEUED"})
 
+        worker_count = resolve_max_parallel(self.config.max_parallel, len(entries))
+        if worker_count > 1 and len(entries) > 1:
+            self._ensure_unique_ports(entries)
+
         if self.config.auto_terminate_existing:
-            ports = {entry.port for entry in entries}
+            ports: set[int] = set()
+            for entry in entries:
+                ports.update(get_server_ports(entry.path))
             for message in terminate_existing_servers(ports):
                 self._log_system(message)
 
@@ -126,7 +135,6 @@ class TestEngine:
         for entry in entries:
             task_queue.put(entry)
 
-        worker_count = resolve_max_parallel(self.config.max_parallel, len(entries))
         threads = [threading.Thread(target=self._worker, args=(task_queue,), daemon=True) for _ in range(worker_count)]
         for thread in threads:
             thread.start()
@@ -440,6 +448,36 @@ class TestEngine:
 
     def _log_system(self, message: str) -> None:
         self.event_queue.put({"type": "system", "message": message})
+
+    def _ensure_unique_ports(self, entries: List[ServerEntry]) -> None:
+        used_ports: set[int] = set()
+        to_assign: List[ServerEntry] = []
+
+        for entry in entries:
+            if entry.port != DEFAULT_SERVER_PORT and entry.port not in used_ports:
+                used_ports.add(entry.port)
+            else:
+                to_assign.append(entry)
+
+        if not to_assign:
+            return
+
+        next_port = DEFAULT_SERVER_PORT + 1
+        for entry in to_assign:
+            while next_port in used_ports or next_port == DEFAULT_SERVER_PORT:
+                next_port += 1
+            old_port = entry.port
+            try:
+                set_server_port(entry.path, next_port)
+            except Exception as exc:
+                self._log_system(f"Failed to update port for {entry.version}: {exc}")
+                continue
+            entry.port = next_port
+            used_ports.add(next_port)
+            if old_port == DEFAULT_SERVER_PORT:
+                self._log_system(f"Assigned port {next_port} to {entry.version} (was default {DEFAULT_SERVER_PORT})")
+            else:
+                self._log_system(f"Assigned port {next_port} to {entry.version} (was {old_port})")
 
 
 def _read_stream(stream, on_line) -> None:

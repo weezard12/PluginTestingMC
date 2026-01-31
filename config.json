@@ -8,7 +8,7 @@
   "xmx": "1G",
   "bootWaitSeconds": 30,
   "shutdownWaitSeconds": 10,
-  "maxParallel": "all",
+  "maxParallel": 4,
   "onlyVersions": [],
   "autoTerminateExisting": true,
   "acceptEula": true,
