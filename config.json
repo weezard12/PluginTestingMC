@@ -1,0 +1,24 @@
+{
+  "configVersion": 1,
+  "theme": "dark",
+  "serversRoot": "G:\\Code\\Minecraft\\Custom_Items_Testing\\ServersRoot",
+  "pluginJarPath": "G:\\Code\\Minecraft\\Plugins\\custom-items-gradle\\plug-in\\build\\libs\\plug-in-all.jar",
+  "serverJarName": "paper.jar",
+  "xms": "1G",
+  "xmx": "1G",
+  "bootWaitSeconds": 30,
+  "shutdownWaitSeconds": 10,
+  "maxParallel": 2,
+  "onlyVersions": [],
+  "autoTerminateExisting": true,
+  "acceptEula": true,
+  "clearPlugins": false,
+  "copyPluginJar": true,
+  "javaHomes": {
+    "8": "",
+    "16": "",
+    "17": "",
+    "21": ""
+  },
+  "logsRoot": "logs"
+}
