@@ -255,9 +255,43 @@ def resolve_max_parallel(value: object, total: int) -> int:
 _DETECTED_JAVA_HOMES: Optional[Dict[int, Path]] = None
 
 
-def detect_java_homes(refresh: bool = False) -> Dict[int, Path]:
+def detect_java_homes_from_folder(folder_path: Path) -> Dict[int, Path]:
+    """Scan a folder and its subdirectories for JDK installations.
+    
+    Returns a dict mapping major version numbers to JDK home paths.
+    """
+    homes: Dict[int, Path] = {}
+    
+    if not folder_path.exists() or not folder_path.is_dir():
+        return homes
+    
+    try:
+        # Check if the folder itself is a JDK home
+        home = _normalize_java_home(folder_path)
+        if home:
+            major = _read_java_major_from_home(home)
+            if major is not None:
+                homes[major] = home
+                return homes
+        
+        # Scan subdirectories
+        for child in folder_path.iterdir():
+            if not child.is_dir():
+                continue
+            home = _normalize_java_home(child)
+            if home:
+                major = _read_java_major_from_home(home)
+                if major is not None and major not in homes:
+                    homes[major] = home
+    except Exception:
+        pass
+    
+    return homes
+
+
+def detect_java_homes(refresh: bool = False, custom_scan_paths: Optional[List[Path]] = None) -> Dict[int, Path]:
     global _DETECTED_JAVA_HOMES
-    if not refresh and _DETECTED_JAVA_HOMES is not None:
+    if not refresh and _DETECTED_JAVA_HOMES is not None and not custom_scan_paths:
         return _DETECTED_JAVA_HOMES
 
     homes: Dict[int, Path] = {}
@@ -265,6 +299,17 @@ def detect_java_homes(refresh: bool = False) -> Dict[int, Path]:
 
     candidates.extend(_collect_env_java_candidates())
     candidates.extend(_find_java_homes_from_system())
+    
+    # Add candidates from custom scan paths
+    if custom_scan_paths:
+        for scan_path in custom_scan_paths:
+            if scan_path.exists() and scan_path.is_dir():
+                try:
+                    for child in scan_path.iterdir():
+                        if child.is_dir():
+                            candidates.append(child)
+                except Exception:
+                    continue
 
     for candidate in candidates:
         home = _normalize_java_home(candidate)
@@ -276,7 +321,8 @@ def detect_java_homes(refresh: bool = False) -> Dict[int, Path]:
         if major not in homes:
             homes[major] = home
 
-    _DETECTED_JAVA_HOMES = homes
+    if not custom_scan_paths:
+        _DETECTED_JAVA_HOMES = homes
     return homes
 
 

@@ -12,13 +12,12 @@
   "onlyVersions": [],
   "autoTerminateExisting": true,
   "acceptEula": true,
-  "clearPlugins": false,
+  "clearPlugins": true,
   "copyPluginJar": true,
   "javaHomes": {
-    "8": "",
-    "16": "",
-    "17": "",
-    "21": ""
+    "8": "C:\\Users\\User1\\.jdks\\corretto-1.8.0_322",
+    "17": "C:\\Users\\User1\\.jdks\\jbr-17.0.9"
   },
+  "jdkScanPaths": [],
   "logsRoot": "logs"
 }

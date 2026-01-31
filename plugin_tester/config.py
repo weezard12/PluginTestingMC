@@ -25,6 +25,7 @@ class AppConfig:
     clear_plugins: bool = False
     copy_plugin_jar: bool = True
     java_homes: Dict[str, str] = field(default_factory=dict)
+    jdk_scan_paths: List[str] = field(default_factory=list)
     logs_root: str = "logs"
 
 
@@ -117,6 +118,7 @@ def load_config(path: Path) -> AppConfig:
             for key, value in (data.get("javaHomes") or {}).items()
             if str(key).strip() and str(value).strip()
         },
+        jdk_scan_paths=_coerce_list(data.get("jdkScanPaths")),
         logs_root=str(data.get("logsRoot") or "logs"),
     )
 
@@ -139,6 +141,7 @@ def save_config(path: Path, config: AppConfig) -> None:
         "clearPlugins": config.clear_plugins,
         "copyPluginJar": config.copy_plugin_jar,
         "javaHomes": config.java_homes,
+        "jdkScanPaths": config.jdk_scan_paths,
         "logsRoot": config.logs_root,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
