@@ -107,6 +107,7 @@ class PluginTesterApp(tk.Tk):
         # Variables
         self.plugin_jar_var = tk.StringVar()
         self.servers_root_var = tk.StringVar()
+        self.test_plan_var = tk.StringVar()
         self.server_jar_name_var = tk.StringVar()
         self.xms_var = tk.StringVar()
         self.xmx_var = tk.StringVar()
@@ -141,6 +142,10 @@ class PluginTesterApp(tk.Tk):
         ttk.Label(paths_frame, text="Logs Root").grid(row=2, column=0, sticky="w", padx=6, pady=6)
         ttk.Entry(paths_frame, textvariable=self.logs_root_var).grid(row=2, column=1, sticky="ew", padx=6, pady=6)
         ttk.Button(paths_frame, text="Browse", command=self._browse_logs_root).grid(row=2, column=2, padx=6, pady=6)
+
+        ttk.Label(paths_frame, text="Test Plan File").grid(row=3, column=0, sticky="w", padx=6, pady=6)
+        ttk.Entry(paths_frame, textvariable=self.test_plan_var).grid(row=3, column=1, sticky="ew", padx=6, pady=6)
+        ttk.Button(paths_frame, text="Browse", command=self._browse_test_plan).grid(row=3, column=2, padx=6, pady=6)
 
         # ===== SERVER SETTINGS SECTION =====
         server_frame = ttk.LabelFrame(frame, text="🖥 Server Settings", style="Card.TLabelframe", padding=12)
@@ -430,6 +435,14 @@ class PluginTesterApp(tk.Tk):
         if path:
             self.logs_root_var.set(path)
 
+    def _browse_test_plan(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Select Test Plan File",
+            filetypes=[("JSON Files", "*.json"), ("All Files", "*.*")],
+        )
+        if path:
+            self.test_plan_var.set(path)
+
     def _browse_java_home(self, major: int) -> None:
         path = filedialog.askdirectory(title=f"Select JDK {major} Home")
         if path:
@@ -569,6 +582,7 @@ class PluginTesterApp(tk.Tk):
         self.shutdown_wait_var.set(str(config.shutdown_wait_seconds))
         self.max_parallel_var.set(str(config.max_parallel))
         self.logs_root_var.set(config.logs_root)
+        self.test_plan_var.set(config.test_plan_path)
         self.theme_var.set(config.theme or "dark")
         self.auto_terminate_var.set(config.auto_terminate_existing)
         self.accept_eula_var.set(config.accept_eula)
@@ -599,6 +613,7 @@ class PluginTesterApp(tk.Tk):
             theme=(self.theme_var.get().strip().lower() or "dark"),
             servers_root=self.servers_root_var.get().strip(),
             plugin_jar_path=self.plugin_jar_var.get().strip(),
+            test_plan_path=self.test_plan_var.get().strip(),
             server_jar_name=self.server_jar_name_var.get().strip() or "paper.jar",
             xms=self.xms_var.get().strip() or "1G",
             xmx=self.xmx_var.get().strip() or "1G",

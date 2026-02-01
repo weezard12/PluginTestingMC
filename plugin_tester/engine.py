@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .config import AppConfig
+from .test_plan import TestOperation, load_test_plan
 from .utils import (
     DEFAULT_SERVER_PORT,
     get_server_ports,
@@ -64,6 +65,8 @@ class TestEngine:
         self._process_lock = threading.Lock()
         self._processes: Dict[str, subprocess.Popen] = {}
         self.session_dir: Optional[Path] = None
+        self._test_plan: List[TestOperation] = []
+        self._test_plan_error: Optional[str] = None
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -116,6 +119,7 @@ class TestEngine:
         self.session_dir.mkdir(parents=True, exist_ok=True)
 
         self.event_queue.put({"type": "session_start", "session_dir": str(self.session_dir)})
+        self._load_test_plan_for_run()
 
         for entry in entries:
             self.event_queue.put({"type": "status", "version": entry.version, "status": "QUEUED"})
@@ -143,6 +147,20 @@ class TestEngine:
 
         self.event_queue.put({"type": "session_end", "session_dir": str(self.session_dir)})
 
+    def _load_test_plan_for_run(self) -> None:
+        self._test_plan = []
+        self._test_plan_error = None
+        if not self.config.test_plan_path:
+            return
+
+        plan_path = resolve_path(self.config.test_plan_path, self.project_root)
+        try:
+            self._test_plan = load_test_plan(plan_path)
+            self._log_system(f"Loaded test plan: {plan_path} ({len(self._test_plan)} operations)")
+        except Exception as exc:
+            self._test_plan_error = str(exc)
+            self._log_system(f"Test plan error: {exc}")
+
     def _worker(self, task_queue: "queue.Queue[ServerEntry]") -> None:
         while True:
             try:
@@ -165,6 +183,9 @@ class TestEngine:
         details: List[str] = []
 
         try:
+            if self._test_plan_error:
+                raise RuntimeError(f"Test plan error: {self._test_plan_error}")
+
             if not self.config.plugin_jar_path:
                 raise RuntimeError("Plugin jar path is not configured")
             plugin_path = resolve_path(self.config.plugin_jar_path, self.project_root)
@@ -178,6 +199,12 @@ class TestEngine:
             self._prepare_plugins(entry.path, plugin_path)
             if self.config.accept_eula:
                 self._ensure_eula(entry.path)
+
+            pre_ops = self._plan_ops_for_phase("before_start")
+            if pre_ops:
+                pre_errors = self._execute_plan_operations(entry.version, entry.path, pre_ops)
+                if pre_errors:
+                    raise RuntimeError(f"Test plan errors: {len(pre_errors)} (see system log)")
 
             java_home = resolve_java_home(entry.jdk_major, self.project_root, self.config.java_homes)
             if not java_home:
@@ -200,7 +227,22 @@ class TestEngine:
                 log_file=log_file,
                 xms=self.config.xms,
                 xmx=self.config.xmx,
+                plan_ops=self._plan_ops_for_phase("after_start"),
             )
+
+            op_errors = run_result.get("op_errors", [])
+            if op_errors:
+                details.append(f"Test plan errors: {len(op_errors)} (see system log)")
+                end_time = time.time()
+                return ServerTestResult(
+                    version=entry.version,
+                    status="ERROR",
+                    details=details,
+                    exit_code=run_result.get("exit_code", -1),
+                    start_time=start_time,
+                    end_time=end_time,
+                    log_file=log_file,
+                )
 
             analysis = analyze_output(run_result["stdout"], run_result["stderr"])
             result = self._build_result(entry.version, analysis, run_result["exit_code"], start_time, log_file)
@@ -218,6 +260,137 @@ class TestEngine:
             )
         finally:
             self.event_queue.put({"type": "status", "version": entry.version, "status": "DONE"})
+
+    def _plan_ops_for_phase(self, phase: str) -> List[TestOperation]:
+        if not self._test_plan:
+            return []
+        return [op for op in self._test_plan if op.phase == phase]
+
+    def _execute_plan_operations(
+        self,
+        version: str,
+        server_dir: Path,
+        ops: List[TestOperation],
+        process: Optional[subprocess.Popen] = None,
+        ready_event: Optional[threading.Event] = None,
+        deadline: Optional[float] = None,
+    ) -> List[str]:
+        errors: List[str] = []
+        ready_waited = False
+
+        for op in ops:
+            if self._stop_event.is_set():
+                errors.append("Cancelled")
+                break
+            if process and process.poll() is not None:
+                errors.append("Server process ended before test operations completed")
+                break
+
+            try:
+                if op.op_type == "wait":
+                    self._log_system(f"Test plan: wait {op.seconds:.1f}s ({version})")
+                    self._wait_seconds(op.seconds, deadline, version)
+                elif op.op_type == "copy":
+                    self._execute_copy_operation(version, server_dir, op)
+                elif op.op_type == "command":
+                    if process is None:
+                        raise RuntimeError("Command operation requires a running server")
+                    if not ready_waited:
+                        self._wait_for_ready(version, ready_event, deadline)
+                        ready_waited = True
+                    self._send_command(version, process, op.command or "")
+                else:
+                    raise RuntimeError(f"Unsupported test operation type: {op.op_type}")
+            except Exception as exc:
+                errors.append(str(exc))
+                self._log_system(f"Test plan error ({version}): {exc}")
+
+        return errors
+
+    def _execute_copy_operation(self, version: str, server_dir: Path, op: TestOperation) -> None:
+        source_text = op.source or ""
+        dest_text = op.dest or ""
+
+        source_path = resolve_path(source_text, self.project_root)
+        if not source_path.exists():
+            raise RuntimeError(f"Copy source not found: {source_path}")
+
+        dest_path = Path(dest_text)
+        if not dest_path.is_absolute():
+            dest_path = server_dir / dest_path
+        dest_path = dest_path.expanduser()
+
+        dest_hint = dest_text.strip()
+        dest_is_dir_hint = dest_hint.endswith("/") or dest_hint.endswith("\\")
+
+        if source_path.is_file():
+            if dest_path.exists() and dest_path.is_dir() or dest_is_dir_hint:
+                target_path = dest_path / source_path.name
+            else:
+                target_path = dest_path
+            if target_path.exists():
+                if not op.overwrite:
+                    self._log_system(f"Test plan: skip copy (exists) {target_path} ({version})")
+                    return
+                if target_path.is_dir():
+                    shutil.rmtree(target_path)
+                else:
+                    target_path.unlink()
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_path, target_path)
+            self._log_system(f"Test plan: copied file to {target_path} ({version})")
+            return
+
+        if dest_path.exists() and dest_path.is_file():
+            raise RuntimeError(f"Copy destination is a file: {dest_path}")
+        if dest_path.exists() and not op.overwrite:
+            self._log_system(f"Test plan: skip copy (exists) {dest_path} ({version})")
+            return
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source_path, dest_path, dirs_exist_ok=True)
+        self._log_system(f"Test plan: copied directory to {dest_path} ({version})")
+
+    def _wait_for_ready(
+        self,
+        version: str,
+        ready_event: Optional[threading.Event],
+        deadline: Optional[float],
+    ) -> None:
+        if ready_event is None or ready_event.is_set():
+            return
+        timeout = None
+        if deadline is not None:
+            timeout = max(0.0, deadline - time.time())
+        if timeout is not None and timeout <= 0:
+            return
+        self._log_system(f"Test plan: waiting for server ready ({version})")
+        ready_event.wait(timeout=timeout)
+        if not ready_event.is_set():
+            self._log_system(f"Test plan: server not marked ready, sending commands anyway ({version})")
+
+    def _wait_seconds(self, seconds: float, deadline: Optional[float], version: str) -> None:
+        if seconds <= 0:
+            return
+        if deadline is None:
+            time.sleep(seconds)
+            return
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return
+        sleep_for = min(seconds, remaining)
+        if sleep_for < seconds:
+            self._log_system(f"Test plan: wait truncated to {sleep_for:.1f}s ({version})")
+        time.sleep(sleep_for)
+
+    def _send_command(self, version: str, process: subprocess.Popen, command: str) -> None:
+        command_text = command.strip()
+        if not command_text:
+            return
+        if not process.stdin:
+            raise RuntimeError("Server stdin is not available")
+        process.stdin.write(command_text + "\n")
+        process.stdin.flush()
+        self._log_system(f"Test plan: sent command '{command_text}' ({version})")
 
     def _prepare_plugins(self, server_dir: Path, plugin_path: Path) -> None:
         plugins_dir = server_dir / "plugins"
@@ -266,9 +439,11 @@ class TestEngine:
         log_file: Path,
         xms: str,
         xmx: str,
-    ) -> Dict[str, List[str]]:
+        plan_ops: Optional[List[TestOperation]] = None,
+    ) -> Dict[str, object]:
         stdout_lines: List[str] = []
         stderr_lines: List[str] = []
+        ready_event = threading.Event()
 
         args = [
             str(java_exe),
@@ -301,6 +476,8 @@ class TestEngine:
                 output_line = line
             target = stderr_lines if stream == "stderr" else stdout_lines
             target.append(line)
+            if not ready_event.is_set() and _is_server_ready_line(line):
+                ready_event.set()
             try:
                 with log_file.open("a", encoding="utf-8") as handle:
                     handle.write(output_line + "\n")
@@ -325,6 +502,16 @@ class TestEngine:
         stderr_thread.start()
 
         deadline = time.time() + self.config.boot_wait_seconds
+        op_errors: List[str] = []
+        if plan_ops:
+            op_errors = self._execute_plan_operations(
+                version=version,
+                server_dir=work_dir,
+                ops=plan_ops,
+                process=process,
+                ready_event=ready_event,
+                deadline=deadline,
+            )
         while time.time() < deadline:
             if self._stop_event.is_set() or process.poll() is not None:
                 break
@@ -369,7 +556,7 @@ class TestEngine:
         with self._process_lock:
             self._processes.pop(version, None)
 
-        return {"exit_code": exit_code, "stdout": stdout_lines, "stderr": stderr_lines}
+        return {"exit_code": exit_code, "stdout": stdout_lines, "stderr": stderr_lines, "op_errors": op_errors}
 
     def _send_stop(self, process: subprocess.Popen) -> None:
         try:
@@ -488,6 +675,17 @@ def _read_stream(stream, on_line) -> None:
             on_line(line.rstrip("\r\n"))
     except Exception:
         return
+
+
+def _is_server_ready_line(line: str) -> bool:
+    if not line:
+        return False
+    lowered = line.lower()
+    if "for help, type" in lowered:
+        return True
+    if "done (" in lowered and "!" in lowered:
+        return True
+    return False
 
 
 def analyze_output(stdout_lines: List[str], stderr_lines: List[str]) -> Dict[str, object]:

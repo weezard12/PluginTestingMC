@@ -13,6 +13,7 @@ class AppConfig:
     theme: str = "dark"
     servers_root: str = ""
     plugin_jar_path: str = ""
+    test_plan_path: str = ""
     server_jar_name: str = "paper.jar"
     xms: str = "1G"
     xmx: str = "1G"
@@ -102,6 +103,7 @@ def load_config(path: Path) -> AppConfig:
         theme=theme,
         servers_root=str(data.get("serversRoot") or ""),
         plugin_jar_path=str(data.get("pluginJarPath") or ""),
+        test_plan_path=str(data.get("testPlanPath") or ""),
         server_jar_name=str(data.get("serverJarName") or "paper.jar"),
         xms=str(data.get("xms") or "1G"),
         xmx=str(data.get("xmx") or "1G"),
@@ -129,6 +131,7 @@ def save_config(path: Path, config: AppConfig) -> None:
         "theme": config.theme,
         "serversRoot": config.servers_root,
         "pluginJarPath": config.plugin_jar_path,
+        "testPlanPath": config.test_plan_path,
         "serverJarName": config.server_jar_name,
         "xms": config.xms,
         "xmx": config.xmx,
