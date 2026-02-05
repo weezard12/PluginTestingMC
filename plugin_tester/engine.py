@@ -2,6 +2,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -54,6 +55,17 @@ class ServerTestResult:
         if self.end_time <= self.start_time:
             return 0.0
         return self.end_time - self.start_time
+
+
+@dataclass
+class OperationFailure:
+    index: int
+    op_type: str
+    phase: str
+    message: str
+
+    def summary(self) -> str:
+        return f"op #{self.index} ({self.op_type}) {self.message}"
 
 
 class TestEngine:
@@ -204,7 +216,7 @@ class TestEngine:
             if pre_ops:
                 pre_errors = self._execute_plan_operations(entry.version, entry.path, pre_ops)
                 if pre_errors:
-                    raise RuntimeError(f"Test plan errors: {len(pre_errors)} (see system log)")
+                    raise RuntimeError(f"Test plan failed at {pre_errors[0].summary()} (see system log)")
 
             java_home = resolve_java_home(entry.jdk_major, self.project_root, self.config.java_homes)
             if not java_home:
@@ -227,12 +239,14 @@ class TestEngine:
                 log_file=log_file,
                 xms=self.config.xms,
                 xmx=self.config.xmx,
+                port=entry.port,
                 plan_ops=self._plan_ops_for_phase("after_start"),
             )
 
             op_errors = run_result.get("op_errors", [])
             if op_errors:
-                details.append(f"Test plan errors: {len(op_errors)} (see system log)")
+                first = op_errors[0]
+                details.append(f"Test plan failed at op #{first.index} ({first.op_type})")
                 end_time = time.time()
                 return ServerTestResult(
                     version=entry.version,
@@ -274,40 +288,54 @@ class TestEngine:
         process: Optional[subprocess.Popen] = None,
         ready_event: Optional[threading.Event] = None,
         deadline: Optional[float] = None,
-    ) -> List[str]:
-        errors: List[str] = []
+        port: Optional[int] = None,
+    ) -> List[OperationFailure]:
+        errors: List[OperationFailure] = []
         ready_waited = False
 
         for op in ops:
             if self._stop_event.is_set():
-                errors.append("Cancelled")
+                errors.append(OperationFailure(op.index, op.op_type, op.phase, "Cancelled"))
+                self._log_system(f"Test plan: op #{op.index} cancelled ({version})")
                 break
             if process and process.poll() is not None:
-                errors.append("Server process ended before test operations completed")
+                errors.append(
+                    OperationFailure(
+                        op.index,
+                        op.op_type,
+                        op.phase,
+                        "Server process ended before operation completed",
+                    )
+                )
+                self._log_system(f"Test plan: op #{op.index} aborted (server stopped) ({version})")
                 break
 
             try:
                 if op.op_type == "wait":
                     self._log_system(f"Test plan: wait {op.seconds:.1f}s ({version})")
                     self._wait_seconds(op.seconds, deadline, version)
+                    self._log_system(f"Test plan: op #{op.index} wait OK ({version})")
                 elif op.op_type == "copy":
-                    self._execute_copy_operation(version, server_dir, op)
+                    outcome = self._execute_copy_operation(version, server_dir, op)
+                    suffix = f" - {outcome}" if outcome else ""
+                    self._log_system(f"Test plan: op #{op.index} copy OK{suffix} ({version})")
                 elif op.op_type == "command":
                     if process is None:
                         raise RuntimeError("Command operation requires a running server")
                     if not ready_waited:
-                        self._wait_for_ready(version, ready_event, deadline)
+                        self._wait_for_ready(version, ready_event, deadline, port)
                         ready_waited = True
                     self._send_command(version, process, op.command or "")
+                    self._log_system(f"Test plan: op #{op.index} command OK ({version})")
                 else:
                     raise RuntimeError(f"Unsupported test operation type: {op.op_type}")
             except Exception as exc:
-                errors.append(str(exc))
-                self._log_system(f"Test plan error ({version}): {exc}")
+                errors.append(OperationFailure(op.index, op.op_type, op.phase, str(exc)))
+                self._log_system(f"Test plan: op #{op.index} failed ({version}): {exc}")
 
         return errors
 
-    def _execute_copy_operation(self, version: str, server_dir: Path, op: TestOperation) -> None:
+    def _execute_copy_operation(self, version: str, server_dir: Path, op: TestOperation) -> str:
         source_text = op.source or ""
         dest_text = op.dest or ""
 
@@ -331,7 +359,7 @@ class TestEngine:
             if target_path.exists():
                 if not op.overwrite:
                     self._log_system(f"Test plan: skip copy (exists) {target_path} ({version})")
-                    return
+                    return "skipped (exists)"
                 if target_path.is_dir():
                     shutil.rmtree(target_path)
                 else:
@@ -339,32 +367,42 @@ class TestEngine:
             target_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source_path, target_path)
             self._log_system(f"Test plan: copied file to {target_path} ({version})")
-            return
+            return f"copied file to {target_path}"
 
         if dest_path.exists() and dest_path.is_file():
             raise RuntimeError(f"Copy destination is a file: {dest_path}")
         if dest_path.exists() and not op.overwrite:
             self._log_system(f"Test plan: skip copy (exists) {dest_path} ({version})")
-            return
+            return "skipped (exists)"
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source_path, dest_path, dirs_exist_ok=True)
         self._log_system(f"Test plan: copied directory to {dest_path} ({version})")
+        return f"copied directory to {dest_path}"
 
     def _wait_for_ready(
         self,
         version: str,
         ready_event: Optional[threading.Event],
         deadline: Optional[float],
+        port: Optional[int],
     ) -> None:
         if ready_event is None or ready_event.is_set():
             return
-        timeout = None
-        if deadline is not None:
-            timeout = max(0.0, deadline - time.time())
-        if timeout is not None and timeout <= 0:
-            return
         self._log_system(f"Test plan: waiting for server ready ({version})")
-        ready_event.wait(timeout=timeout)
+        end_time = deadline
+        if end_time is None:
+            end_time = time.time() + self.config.boot_wait_seconds
+        while True:
+            if ready_event.is_set():
+                return
+            now = time.time()
+            if now >= end_time:
+                break
+            if port is not None and self._is_port_open("127.0.0.1", port):
+                ready_event.set()
+                self._log_system(f"Test plan: server marked ready via port {port} ({version})")
+                return
+            time.sleep(0.2)
         if not ready_event.is_set():
             self._log_system(f"Test plan: server not marked ready, sending commands anyway ({version})")
 
@@ -391,6 +429,13 @@ class TestEngine:
         process.stdin.write(command_text + "\n")
         process.stdin.flush()
         self._log_system(f"Test plan: sent command '{command_text}' ({version})")
+
+    def _is_port_open(self, host: str, port: int) -> bool:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                return True
+        except OSError:
+            return False
 
     def _prepare_plugins(self, server_dir: Path, plugin_path: Path) -> None:
         plugins_dir = server_dir / "plugins"
@@ -439,6 +484,7 @@ class TestEngine:
         log_file: Path,
         xms: str,
         xmx: str,
+        port: int,
         plan_ops: Optional[List[TestOperation]] = None,
     ) -> Dict[str, object]:
         stdout_lines: List[str] = []
@@ -478,6 +524,7 @@ class TestEngine:
             target.append(line)
             if not ready_event.is_set() and _is_server_ready_line(line):
                 ready_event.set()
+                self._log_system(f"Server ready detected via log line ({version})")
             try:
                 with log_file.open("a", encoding="utf-8") as handle:
                     handle.write(output_line + "\n")
@@ -502,7 +549,7 @@ class TestEngine:
         stderr_thread.start()
 
         deadline = time.time() + self.config.boot_wait_seconds
-        op_errors: List[str] = []
+        op_errors: List[OperationFailure] = []
         if plan_ops:
             op_errors = self._execute_plan_operations(
                 version=version,
@@ -511,6 +558,7 @@ class TestEngine:
                 process=process,
                 ready_event=ready_event,
                 deadline=deadline,
+                port=port,
             )
         while time.time() < deadline:
             if self._stop_event.is_set() or process.poll() is not None:
@@ -667,6 +715,20 @@ class TestEngine:
                 self._log_system(f"Assigned port {next_port} to {entry.version} (was {old_port})")
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_READY_PATTERNS = [
+    re.compile(r"\bdone\s*\([^)]*\)\s*!?", re.IGNORECASE),
+    re.compile(r"\bfor help,\s*type\b", re.IGNORECASE),
+    re.compile(r"\bserver started\b", re.IGNORECASE),
+    re.compile(r"\bserver is ready\b", re.IGNORECASE),
+    re.compile(r"\bready for connections\b", re.IGNORECASE),
+]
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
 def _read_stream(stream, on_line) -> None:
     try:
         for line in iter(stream.readline, ""):
@@ -680,11 +742,12 @@ def _read_stream(stream, on_line) -> None:
 def _is_server_ready_line(line: str) -> bool:
     if not line:
         return False
-    lowered = line.lower()
-    if "for help, type" in lowered:
-        return True
-    if "done (" in lowered and "!" in lowered:
-        return True
+    cleaned = _strip_ansi(line).strip()
+    if not cleaned:
+        return False
+    for pattern in _READY_PATTERNS:
+        if pattern.search(cleaned):
+            return True
     return False
 
 

@@ -23,7 +23,7 @@ class PluginTesterApp(tk.Tk):
         self.project_root = project_root
         self.config_path = config_path
         self.title("Minecraft Plugin Tester")
-        self.geometry("1280x900")
+        self.geometry("1280x1024")
         self.minsize(900, 600)
 
         self.event_queue: "queue.Queue[dict]" = queue.Queue()

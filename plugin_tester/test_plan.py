@@ -10,6 +10,7 @@ class TestPlanError(ValueError):
 
 @dataclass(frozen=True)
 class TestOperation:
+    index: int
     op_type: str
     phase: str
     source: Optional[str] = None
@@ -55,6 +56,7 @@ def load_test_plan(path: Path) -> List[TestOperation]:
             overwrite = _coerce_bool(raw_op.get("overwrite"), True)
             operations.append(
                 TestOperation(
+                    index=idx,
                     op_type="copy",
                     phase=phase,
                     source=source,
@@ -68,6 +70,7 @@ def load_test_plan(path: Path) -> List[TestOperation]:
             command = _require_text(raw_op.get("command") or raw_op.get("cmd"), "command", idx)
             operations.append(
                 TestOperation(
+                    index=idx,
                     op_type="command",
                     phase=phase,
                     command=command,
@@ -79,6 +82,7 @@ def load_test_plan(path: Path) -> List[TestOperation]:
             seconds = _coerce_float(raw_op.get("seconds") or raw_op.get("waitSeconds") or raw_op.get("delaySeconds"), idx)
             operations.append(
                 TestOperation(
+                    index=idx,
                     op_type="wait",
                     phase=phase,
                     seconds=seconds,
